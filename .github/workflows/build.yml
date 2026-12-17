@@ -1,0 +1,100 @@
+name: Build Android & iOS
+"on":
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Android APK
+            target: android
+            runner: ubuntu-latest
+          - name: iOS unsigned IPA
+            target: ios
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: matrix.target == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==11.3.0
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Test native configuration script
+        run: python3 scripts/test_native_config.py
+      - name: Generate and configure both native projects
+        run: |
+          flutter --version
+          bash scripts/prepare_platforms.sh
+          flutter pub get
+      - name: Analyze and test
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+      - name: Decode optional persistent Android signing key
+        if: matrix.target == 'android'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            test -n "$ANDROID_KEYSTORE_PASSWORD" && test -n "$ANDROID_KEY_ALIAS" && test -n "$ANDROID_KEY_PASSWORD"
+            umask 077
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Using Flutter debug signing; APK is for local testing and may not support updates from future runs."
+          fi
+      - name: Build installable APK
+        if: matrix.target == 'android'
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter build apk --release
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/nuga_annaem.apk
+          test -s dist/nuga_annaem.apk
+      - name: Build unsigned iOS device app and package Payload
+        if: matrix.target == 'ios'
+        run: |
+          flutter build ios --release --no-codesign
+          mkdir -p dist/Payload
+          cp -R build/ios/iphoneos/Runner.app dist/Payload/
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' dist/Payload/Runner.app/Info.plist)" = 'com.wooearth.nuga-annaem'
+          /usr/libexec/PlistBuddy -c 'Print :NSCameraUsageDescription' dist/Payload/Runner.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :NSPhotoLibraryUsageDescription' dist/Payload/Runner.app/Info.plist
+          cd dist
+          zip -qry nuga_annaem-unsigned.ipa Payload
+          unzip -tq nuga_annaem-unsigned.ipa
+      - name: Upload Android APK
+        if: matrix.target == 'android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuga_annaem-android
+          path: dist/nuga_annaem.apk
+          if-no-files-found: error
+      - name: Upload unsigned iOS IPA
+        if: matrix.target == 'ios'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nuga_annaem-ios-unsigned
+          path: dist/nuga_annaem-unsigned.ipa
+          if-no-files-found: error
