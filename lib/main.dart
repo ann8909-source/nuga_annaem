@@ -351,7 +351,7 @@ class _DetailState extends State<Detail> {
             SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('마감 알림'), subtitle: small('마감일 오전 8시 전후'), value: item.reminder, onChanged: busy ? null : (v) => _action(() async {
               if (v) {
                 final ok = await widget.reminders.enable(item);
-                if (!ok) { if (mounted) toast(context, '알림 권한을 허용해 주세요.'); return; }
+                if (!ok) { if (context.mounted) toast(context, '알림 권한을 허용해 주세요.'); return; }
               } else { await widget.reminders.cancel(item.id); }
               final latest = store.byId(item.id);
               if (latest != null) await store.updateSubmission(latest.copyWith(reminder: v));
@@ -394,7 +394,7 @@ class _DetailState extends State<Detail> {
         ],
       )))),
     );
-  }
+  });
   Future<void> _bulk(Submission item, bool done) async {
     final ok = await confirm(context, done ? '전체 제출로 변경할까요?' : '전체 제출을 해제할까요?', '현재 검색 및 필터와 관계없이 모든 학생에게 적용됩니다.', action: done ? '전체 제출' : '전체 해제');
     if (ok) await store.setAll(item.id, done);
